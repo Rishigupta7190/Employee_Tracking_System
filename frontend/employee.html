@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Employee Tracker</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <h2>Employee Tracker</h2>
+    <input id="token" placeholder="Enter JWT Token" style="width:100%;padding:10px;">
+    <button id="connectBtn">Connect & Start</button>
+    <button id="stopBtn" disabled>Stop</button>
+    <div class="status">Status: <span id="status">Not connected</span></div>
+  </div>
+
+  <script>
+    let socket;
+    let heartbeat;
+    let lastActivity = Date.now();
+    let idleThreshold = 60 * 1000;
+
+    const statusEl = document.getElementById("status");
+    const connectBtn = document.getElementById("connectBtn");
+    const stopBtn = document.getElementById("stopBtn");
+
+    connectBtn.onclick = () => {
+      const token = document.getElementById("token").value;
+      if (!token) return alert("Enter JWT token");
+
+      socket = io("http://localhost:4000", {
+        auth: { token }
+      });
+
+      socket.on("connect", () => {
+        statusEl.textContent = "Connected";
+        socket.emit("employee:start", { device: "web" });
+        startHeartbeat();
+        connectBtn.disabled = true;
+        stopBtn.disabled = false;
+      });
+
+      socket.on("disconnect", () => {
+        statusEl.textContent = "Disconnected";
+        stopHeartbeat();
+        connectBtn.disabled = false;
+        stopBtn.disabled = true;
+      });
+    };
+
+    stopBtn.onclick = () => {
+      if (socket) {
+        socket.emit("employee:stop", { reason: "manual" });
+        socket.disconnect();
+      }
+    };
+
+    function startHeartbeat() {
+      heartbeat = setInterval(() => {
+        socket.emit("employee:heartbeat", { ts: Date.now() });
+        checkIdle();
+      }, 15000);
+    }
+
+    function stopHeartbeat() {
+      clearInterval(heartbeat);
+    }
+
+    // detect idle
+    ["mousemove","keydown","mousedown","touchstart"].forEach(ev => {
+      window.addEventListener(ev, () => {
+        lastActivity = Date.now();
+        socket?.emit("employee:active");
+        statusEl.textContent = "Active";
+      });
+    });
+
+    function checkIdle() {
+      if (Date.now() - lastActivity > idleThreshold) {
+        socket.emit("employee:idle", { idleSince: lastActivity });
+        statusEl.textContent = "Idle";
+      }
+    }
+  </script>
+</body>
+</html>

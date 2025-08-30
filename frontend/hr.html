@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <h2>HR Dashboard</h2>
+    <input id="token" placeholder="Enter JWT Token" style="width:100%;padding:10px;">
+    <button id="connectBtn">Connect</button>
+
+    <h3>Active Employees</h3>
+    <table id="employeeTable">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Status</th>
+          <th>Last Seen</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <script>
+    let socket;
+    const employeeTable = document.querySelector("#employeeTable tbody");
+    const employees = {};
+
+    const updateTable = () => {
+      employeeTable.innerHTML = "";
+      Object.values(employees).forEach(emp => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${emp.name || emp.userId}</td>
+          <td>${emp.status}</td>
+          <td>${emp.lastSeen ? new Date(emp.lastSeen).toLocaleTimeString() : '-'}</td>
+        `;
+        employeeTable.appendChild(tr);
+      });
+    };
+
+    document.getElementById("connectBtn").onclick = async () => {
+      const token = document.getElementById("token").value;
+      if (!token) return alert("Enter JWT token");
+
+      socket = io("http://localhost:4000", { auth: { token } });
+
+      socket.on("connect", async () => {
+        alert("Connected as HR");
+        document.getElementById("connectBtn").disabled = true;
+
+        // Optional: fetch initial employee list from backend
+        try {
+          const res = await fetch("http://localhost:4000/api/hr/employees", {
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          const data = await res.json();
+          data.forEach(u => {
+            employees[u._id] = { name: u.name, status: u.isOnline ? "Active" : "Offline", lastSeen: u.lastSeen };
+          });
+          updateTable();
+        } catch (err) {
+          console.error("Error fetching employees", err);
+        }
+      });
+
+      // Socket.IO events from backend
+      socket.on("user:started", ({ userId, startAt }) => {
+        employees[userId] = { ...employees[userId], status: "Active", lastSeen: startAt, userId };
+        updateTable();
+      });
+
+      socket.on("user:heartbeat", ({ userId, ts }) => {
+        if (!employees[userId]) employees[userId] = { name: userId, userId };
+        employees[userId].status = "Active";
+        employees[userId].lastSeen = ts;
+        updateTable();
+      });
+
+      socket.on("user:idle", ({ userId, idleSince }) => {
+        if (!employees[userId]) employees[userId] = { name: userId, userId };
+        employees[userId].status = "Idle";
+        employees[userId].lastSeen = idleSince;
+        updateTable();
+      });
+
+      socket.on("user:active", ({ userId }) => {
+        if (!employees[userId]) employees[userId] = { name: userId, userId };
+        employees[userId].status = "Active";
+        employees[userId].lastSeen = Date.now();
+        updateTable();
+      });
+
+      socket.on("user:stopped", ({ userId, endAt }) => {
+        if (!employees[userId]) employees[userId] = { name: userId, userId };
+        employees[userId].status = "Stopped";
+        employees[userId].lastSeen = endAt;
+        updateTable();
+      });
+
+      socket.on("user:disconnected", ({ userId, reason }) => {
+        if (!employees[userId]) employees[userId] = { name: userId, userId };
+        employees[userId].status = "Offline";
+        employees[userId].lastSeen = Date.now();
+        updateTable();
+      });
+
+      socket.on("disconnect", () => {
+        alert("Disconnected from server");
+        document.getElementById("connectBtn").disabled = false;
+      });
+    };
+  </script>
+</body>
+</html>
